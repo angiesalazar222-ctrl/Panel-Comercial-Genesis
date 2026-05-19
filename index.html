@@ -479,23 +479,6 @@ nav {
 .mejoras-title::before { content:'💡'; font-size:13px; }
 @keyframes fadeUp { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
 .anim { animation:fadeUp .3s ease both; }
-
-/* ══ EXTRA METRICS (días en meta / tendencia / sin registro) ══ */
-.extra-metrics { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:8px; }
-.em-c { background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.07); border-radius:8px; padding:9px 12px; text-align:center; }
-.em-lbl { font-size:9px; font-weight:700; color:rgba(255,255,255,.3); text-transform:uppercase; letter-spacing:.07em; font-family:var(--cond); margin-bottom:4px; }
-.em-val { font-size:17px; font-weight:800; font-family:var(--mono); color:white; line-height:1; }
-.em-sub { font-size:9px; color:rgba(255,255,255,.2); margin-top:2px; }
-
-/* ══ FUNNEL DE CONVERSIÓN ══ */
-.funnel-card { background:white; border:1px solid rgba(29,45,107,.1); border-radius:var(--r); padding:14px; margin-bottom:1rem; box-shadow:var(--sh); }
-.funnel-cols { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
-.funnel-col-lbl { font-family:var(--cond); font-size:9px; font-weight:700; text-transform:uppercase; letter-spacing:.1em; margin-bottom:8px; }
-.funnel-step { border-radius:8px; padding:8px 10px; text-align:center; margin-bottom:3px; }
-.funnel-step-lbl { font-size:9px; font-family:var(--cond); font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--g-slate); margin-bottom:3px; }
-.funnel-step-val { font-size:21px; font-weight:800; font-family:var(--mono); line-height:1; }
-.funnel-step-meta { font-size:9px; color:var(--g-slate); margin-top:2px; }
-.funnel-arrow { text-align:center; font-size:10px; font-weight:700; font-family:var(--mono); padding:2px 0; }
 </style>
 </head>
 <body>
@@ -636,7 +619,6 @@ nav {
         </div>
       </div>
       <div class="ind-grid" id="d-ind"></div>
-      <div class="extra-metrics" id="d-extra-metrics"></div>
     </div>
 
     <div class="tabs">
@@ -646,7 +628,6 @@ nav {
     </div>
 
     <div class="pane active" id="pane-dia">
-      <div id="d-funnel"></div>
       <div class="chart-card">
         <div class="cc-tit">% Cumplimiento diario</div>
         <div class="ch-wrap"><canvas id="chart-dia"></canvas></div>
@@ -742,21 +723,25 @@ async function sbGet() {
   return rows.length ? rows[0].datos : null;
 }
 async function sbSave(datos) {
-  // UPSERT con on_conflict: actualiza si existe, inserta si no existe. No requiere DELETE.
   try {
-    const r = await fetch(`${SUPA_URL}/rest/v1/genesis_datos?on_conflict=clave`, {
-      method: 'POST',
-      headers: {
-        apikey: SUPA_KEY,
-        Authorization: `Bearer ${SUPA_KEY}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'resolution=merge-duplicates'
-      },
-      body: JSON.stringify({ clave: DATA_KEY, datos, updated_at: new Date().toISOString() })
+    // Intentar UPDATE primero — verificar que realmente actualizó algo
+    const rUp = await fetch(`${SUPA_URL}/rest/v1/genesis_datos?clave=eq.${DATA_KEY}`,{
+      method:'PATCH',
+      headers:{apikey:SUPA_KEY,Authorization:`Bearer ${SUPA_KEY}`,'Content-Type':'application/json', Prefer:'return=representation'},
+      body:JSON.stringify({datos,updated_at:new Date().toISOString()})
     });
-    if (!r.ok) {
-      const txt = await r.text();
-      alert(`Error Supabase ${r.status}: ${txt}`);
+    const upRows = await rUp.json();
+    // Si actualizó al menos 1 fila, OK
+    if(rUp.ok && Array.isArray(upRows) && upRows.length > 0) return true;
+    // Si no existe todavía, INSERT
+    const rIn = await fetch(`${SUPA_URL}/rest/v1/genesis_datos`,{
+      method:'POST',
+      headers:{apikey:SUPA_KEY,Authorization:`Bearer ${SUPA_KEY}`,'Content-Type':'application/json'},
+      body:JSON.stringify({clave:DATA_KEY,datos,updated_at:new Date().toISOString()})
+    });
+    if(!rIn.ok) {
+      const txt = await rIn.text();
+      alert(`Error Supabase ${rIn.status}: ${txt}`);
       return false;
     }
     return true;
@@ -862,7 +847,7 @@ function handleAn(input) {
     // Encontrar la fila de headers real (la que tiene 'Usuario')
     let headerIdx = allRows.findIndex(r => r.includes('Usuario'));
     if (headerIdx < 0) headerIdx = 0;
-    const headers = allRows[headerIdx];
+    const headers = allRows[headerIdx].map(h => String(h||'').replace(/\n/g,'').trim());
     const dataRows = allRows.slice(headerIdx+1).filter(r=>r[0]);
     // Mapear columnas — el Excel usa A,N,C,E,S1,S2 pero el panel espera A_ok,N_ok...
     pendingAn = dataRows.map(r => {
@@ -881,7 +866,7 @@ function handleAn(input) {
         E_ok:  obj['E']  === '✓' || obj['E_ok']  === true || obj['E_ok']  === '✓',
         S1_ok: obj['S1'] === '✓' || obj['S1_ok'] === true || obj['S1_ok'] === '✓',
         S2_ok: obj['S2'] === '✓' || obj['S2_ok'] === true || obj['S2_ok'] === '✓',
-        score_ancess:  parseFloat(obj['Score'] || obj['score_ancess']) || 0,
+        score_ancess: parseFloat(obj['score_ancess'] || obj['Score'] || obj['score ancess'] || 0) || 0,
         resultado:     obj['Resultado'] || obj['resultado'] || '',
         tiene_cot:     obj['Cot.'] === '✓' || obj['tiene_cot'] === true,
         Saliente:      obj['Saliente'] === '✓' || obj['Saliente'] === true,
@@ -1017,127 +1002,6 @@ function resetModal() {
   document.getElementById('m-info').style.display='none';
 }
 
-// ── HELPERS DE FECHA Y MÉTRICAS ───────────────────────────────────────────────
-function parseLocalDate(s) {
-  const p = s.split('/');
-  const yr = p[2]?.length === 2 ? `20${p[2]}` : (p[2] || '2026');
-  return new Date(`${yr}-${p[1]}-${p[0]}`);
-}
-function sortFechas(arr) {
-  return [...arr].sort((a, b) => parseLocalDate(a) - parseLocalDate(b));
-}
-function calcDiasEnMeta(a, threshold=80) {
-  return Object.keys(a.porFecha||{}).filter(f => calcDia(a.porFecha[f]).pDia >= threshold).length;
-}
-function calcTendenciaIndividual(a) {
-  const fechas = sortFechas(Object.keys(a.porFecha||{}));
-  if (!fechas.length) return null;
-  const semanas = {};
-  fechas.forEach(f => { const w=getWeek(f); if(!semanas[w]) semanas[w]=[]; semanas[w].push(calcDia(a.porFecha[f]).pDia); });
-  const semList = Object.entries(semanas).sort();
-  if (semList.length < 2) return null;
-  const avg = arr => Math.round(arr.reduce((s,v)=>s+v,0)/arr.length);
-  const last = avg(semList[semList.length-1][1]);
-  const prev = avg(semList[semList.length-2][1]);
-  return { delta: last - prev, last, prev };
-}
-function getColombianHolidays(year) {
-  // Algoritmo de Butcher para Pascua
-  const a=year%19, b=Math.floor(year/100), c=year%100;
-  const d=Math.floor(b/4), e=b%4, f=Math.floor((b+8)/25);
-  const g=Math.floor((b-f+1)/3);
-  const h=(19*a+b-d-g+15)%30;
-  const i=Math.floor(c/4), k=c%4;
-  const l=(32+2*e+2*i-h-k)%7;
-  const m2=Math.floor((a+11*h+22*l)/451);
-  const mo=Math.floor((h+l-7*m2+114)/31)-1;
-  const dy=((h+l-7*m2+114)%31)+1;
-  const easter=new Date(year,mo,dy);
-
-  // Siguiente lunes (Ley Emiliani)
-  const nextMon = dt => {
-    const d=new Date(dt), dow=d.getDay();
-    if(dow===1) return d;
-    d.setDate(d.getDate()+(dow===0?1:8-dow));
-    return d;
-  };
-  const eOff = (days,mov=false) => {
-    const d=new Date(easter); d.setDate(d.getDate()+days);
-    return mov?nextMon(d):d;
-  };
-
-  return [
-    new Date(year,0,1),            // Año Nuevo
-    nextMon(new Date(year,0,6)),   // Reyes Magos
-    nextMon(new Date(year,2,19)),  // San José
-    eOff(-3),                      // Jueves Santo
-    eOff(-2),                      // Viernes Santo
-    new Date(year,4,1),            // Día del Trabajo
-    eOff(39,true),                 // Ascensión
-    eOff(60,true),                 // Corpus Christi
-    eOff(68,true),                 // Sagrado Corazón
-    nextMon(new Date(year,5,29)),  // San Pedro y San Pablo
-    new Date(year,6,20),           // Independencia
-    new Date(year,7,7),            // Batalla de Boyacá
-    nextMon(new Date(year,7,15)),  // Asunción
-    nextMon(new Date(year,9,12)),  // Día de la Raza
-    nextMon(new Date(year,10,1)),  // Todos los Santos
-    nextMon(new Date(year,10,11)),// Independencia de Cartagena
-    new Date(year,11,8),           // Inmaculada Concepción
-    new Date(year,11,25),          // Navidad
-  ];
-}
-function toFechaStr(d) {
-  return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getFullYear()).slice(-2)}`;
-}
-function calcDiasGap(a) {
-  const fechas = sortFechas(Object.keys(a.porFecha||{}));
-  if (!fechas.length) return { gaps:0, totalHabil:0, monthName:'', year:0 };
-  // Parsear año/mes directo desde el string "DD/MM/YY" — sin pasar por Date
-  // para evitar el problema UTC vs hora local de Colombia (UTC-5)
-  const parseFStr = s => {
-    const p = s.split('/');
-    return {
-      d: parseInt(p[0]),
-      m: parseInt(p[1]) - 1,          // 0-indexed
-      y: parseInt(p[2]?.length===2 ? `20${p[2]}` : p[2])
-    };
-  };
-  const last  = parseFStr(fechas[fechas.length-1]);
-  const year  = last.y;
-  const month = last.m; // 0-indexed
-  const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-  // Festivos colombianos del año
-  const holidaySet = new Set(getColombianHolidays(year).map(toFechaStr));
-  // Normalizar fecha a "DD/MM/YY" (2 dígitos de año) para que coincida con toFechaStr
-  const normFStr = f => {
-    const p = parseFStr(f);
-    return `${String(p.d).padStart(2,'0')}/${String(p.m+1).padStart(2,'0')}/${String(p.y).slice(-2)}`;
-  };
-  // Días con datos en el mes: filtrar por año/mes y normalizar formato
-  const daysWithData = new Set(
-    fechas
-      .filter(f => { const p=parseFStr(f); return p.y===year && p.m===month; })
-      .map(normFStr)
-  );
-  // Contar días hábiles del mes y gaps
-  let totalHabil = 0, gaps = 0;
-  const cur = new Date(year, month, 1); // local date
-  const end = new Date(year, month+1, 0);
-  while (cur <= end) {
-    const dow = cur.getDay();
-    if (dow!==0 && dow!==6) {
-      const fs = toFechaStr(cur); // "DD/MM/YY" local
-      if (!holidaySet.has(fs)) {
-        totalHabil++;
-        if (!daysWithData.has(fs)) gaps++;
-      }
-    }
-    cur.setDate(cur.getDate()+1);
-  }
-  return { gaps, totalHabil, monthName: MESES[month], year };
-}
-
 // ── CÁLCULOS
 function calcDia(d) {
   const pCE=Math.min(100,Math.round(d.ce/META_CE*100));
@@ -1165,7 +1029,7 @@ function weekLabel(wk) {
   } catch {return wk;}
 }
 function calcGestion(a) {
-  const fechas=sortFechas(Object.keys(a.porFecha||{}));
+  const fechas=Object.keys(a.porFecha||{});
   if(!fechas.length) return 0;
   const avgDia=Math.round(fechas.reduce((s,f)=>s+calcDia(a.porFecha[f]).pDia,0)/fechas.length);
   const vis=a.visitas||[]; const byW={};
@@ -1204,7 +1068,7 @@ function buildAdminInsights() {
   const pctRegistraBien = cotGralTotal > 0 ? Math.round(cotSalTotal/cotGralTotal*100) : 0;
 
   // ── 4. COMPARATIVO SEMANA A SEMANA
-  const fechasAll = sortFechas([...new Set(asesores.flatMap(a=>Object.keys(a.porFecha||{})))]);
+  const fechasAll = [...new Set(asesores.flatMap(a=>Object.keys(a.porFecha||{})))].sort();
   const semanas = {};
   fechasAll.forEach(f => {
     const w = getWeek(f);
@@ -1308,7 +1172,7 @@ function buildAdminInsights() {
 
 function calcMejorasAsesor(a) {
   const items = [];
-  const fechas = sortFechas(Object.keys(a.porFecha||{}));
+  const fechas = Object.keys(a.porFecha||{}).sort();
   if (!fechas.length) return [{level:'',txt:'Sin datos suficientes para generar análisis.'}];
 
   // % cumplimiento diario
@@ -1403,7 +1267,7 @@ function buildMarket() {
     )
   );
 
-  const fechas = sortFechas([...new Set(asesores.flatMap(a=>Object.keys(a.porFecha||{})))].filter(Boolean));
+  const fechas = [...new Set(asesores.flatMap(a=>Object.keys(a.porFecha||{})))].filter(Boolean).sort();
   if (fechaEl) fechaEl.textContent = fechas.length ? `${fechas[0]} al ${fechas[fechas.length-1]}` : '';
 
   if (!total && !coordComentarios.length) {
@@ -1751,7 +1615,7 @@ function loadDash(nombre) {
   document.getElementById('d-nm').textContent=nombre;
   document.getElementById('nav-section').textContent=nombre;
 
-  const fechas=sortFechas(Object.keys(a.porFecha||{}));
+  const fechas=Object.keys(a.porFecha||{}).sort();
   const audRows=a.ancess||[];
   const g=calcGestion(a);
   const gCol=g>=80?'var(--g-cyan3)':g>=50?'var(--amber)':'#f87171';
@@ -1826,88 +1690,10 @@ function loadDash(nombre) {
       }).join('')+'</div>':'<div class="empty">Sin visitas registradas en el período</div>'}
     </div>`;
 
-
-  // ── EXTRA METRICS: días en meta, tendencia, gaps ─────────────────────────
-  const diasMeta = calcDiasEnMeta(a);
-  const tend     = calcTendenciaIndividual(a);
-  const gapInfo  = calcDiasGap(a);
-  const tendCol  = tend ? (tend.delta>0?'var(--green)':tend.delta<0?'#f87171':'rgba(255,255,255,.4)') : 'rgba(255,255,255,.3)';
-  const tendTxt  = tend
-    ? (tend.delta>0 ? `↑ +${tend.delta}%` : tend.delta<0 ? `↓ ${tend.delta}%` : '→ =')
-    : '—';
-  const gapCol = gapInfo.gaps===0 ? 'var(--g-cyan3)' : gapInfo.gaps<=3 ? 'var(--amber)' : '#f87171';
-  document.getElementById('d-extra-metrics').innerHTML = `
-    <div class="em-c">
-      <div class="em-lbl">Días en meta</div>
-      <div class="em-val" style="color:${diasMeta>=Math.ceil(fechas.length*.7)?'var(--g-cyan3)':diasMeta>=Math.ceil(fechas.length*.4)?'var(--amber)':'#f87171'}">${diasMeta}<span style="font-size:11px;color:rgba(255,255,255,.3)">/${fechas.length}</span></div>
-      <div class="em-sub">≥ 80% del día</div>
-    </div>
-    <div class="em-c">
-      <div class="em-lbl">Tendencia</div>
-      <div class="em-val" style="color:${tendCol}">${tendTxt}</div>
-      <div class="em-sub">vs sem. anterior</div>
-    </div>
-    <div class="em-c">
-      <div class="em-lbl">Días registrados</div>
-      <div class="em-val" style="color:${gapCol}">${gapInfo.totalHabil - gapInfo.gaps}<span style="font-size:11px;color:rgba(255,255,255,.3)">/${gapInfo.totalHabil}</span></div>
-      <div class="em-sub">${gapInfo.monthName} ${gapInfo.year}</div>
-    </div>`;
-
-  // ── FUNNEL ────────────────────────────────────────────────────────────────
-  document.getElementById('d-funnel').innerHTML = buildFunnel(a, fechas);
-
   buildAncess(audRows);
   buildMejorasAsesor(a);
   switchTab('dia',document.querySelector('.tab'));
   showView('view-dash');
-}
-
-
-// ── EMBUDO DE CONVERSIÓN ───────────────────────────────────────────────────────
-function buildFunnel(a, fechas) {
-  if (!fechas || !fechas.length) return '<div class="empty">Sin datos para el embudo.</div>';
-  const lf = fechas[fechas.length-1];
-  const ld = a.porFecha[lf];
-
-  // Acumulado del período
-  const totCE = fechas.reduce((s,f)=>s+(a.porFecha[f].ce||0),0);
-  const totCG = fechas.reduce((s,f)=>s+(a.porFecha[f].cot_g||0),0);
-  const totCS = fechas.reduce((s,f)=>s+(a.porFecha[f].cot_s||0),0);
-
-  const rate = (n, d) => d > 0 ? Math.round(n/d*100) : 0;
-
-  const fStep = (val, meta, label) => {
-    const ok  = val >= meta;
-    const col = ok ? 'var(--green)' : 'var(--red)';
-    const bg  = ok ? 'var(--green-l)' : 'var(--red-l)';
-    return `<div class="funnel-step" style="background:${bg}">
-      <div class="funnel-step-lbl">${label}</div>
-      <div class="funnel-step-val" style="color:${col}">${val}<span style="font-size:10px;font-weight:500;color:var(--g-slate);margin-left:2px">/${meta}</span></div>
-    </div>`;
-  };
-  const fArrow = (pct) => `<div class="funnel-arrow" style="color:var(--g-slate)">↓ ${pct}% conv.</div>`;
-
-  return `<div class="funnel-card">
-    <div class="cc-tit">Embudo de conversión</div>
-    <div class="funnel-cols">
-      <div>
-        <div class="funnel-col-lbl" style="color:var(--g-cyan2)">📅 Último día — ${lf}</div>
-        ${fStep(ld.ce, META_CE, 'Contactos efectivos')}
-        ${fArrow(rate(ld.cot_g, ld.ce))}
-        ${fStep(ld.cot_g, META_CG, 'Cot. generales')}
-        ${fArrow(rate(ld.cot_s, ld.cot_g))}
-        ${fStep(ld.cot_s, META_CS, 'Cot. salientes')}
-      </div>
-      <div>
-        <div class="funnel-col-lbl" style="color:var(--g-slate)">📊 Período — ${fechas.length} días</div>
-        ${fStep(totCE, META_CE*fechas.length, 'Contactos efectivos')}
-        ${fArrow(rate(totCG, totCE))}
-        ${fStep(totCG, META_CG*fechas.length, 'Cot. generales')}
-        ${fArrow(rate(totCS, totCG))}
-        ${fStep(totCS, META_CS*fechas.length, 'Cot. salientes')}
-      </div>
-    </div>
-  </div>`;
 }
 
 function buildAncess(audRows) {
